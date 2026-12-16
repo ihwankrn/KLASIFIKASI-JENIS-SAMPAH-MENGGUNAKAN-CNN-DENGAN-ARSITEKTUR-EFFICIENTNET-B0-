@@ -1,0 +1,12 @@
+.venv/
+.agents/
+.vscode/
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+garbage_classification/
+data6/
+data_split/
+.env
+.env.*
+!.env.example
