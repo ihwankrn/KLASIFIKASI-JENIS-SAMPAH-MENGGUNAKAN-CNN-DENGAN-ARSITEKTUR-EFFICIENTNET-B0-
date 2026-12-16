@@ -197,7 +197,7 @@ else:
     preview_col, analysis_col = st.columns([0.92, 1.08], gap="large")
     with preview_col:
         st.markdown('<div class="section-label">Foto yang dianalisis</div>', unsafe_allow_html=True)
-        st.image(image, use_container_width=True)
+        st.image(image, width="stretch")
         st.caption(f"Ukuran asli: {image.width} × {image.height} px")
 
     with analysis_col:
