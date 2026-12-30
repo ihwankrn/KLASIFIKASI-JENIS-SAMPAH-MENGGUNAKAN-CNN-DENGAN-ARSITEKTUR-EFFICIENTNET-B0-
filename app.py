@@ -1,124 +1,32 @@
-import html
 import json
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import streamlit as st
 import tensorflow as tf
 from PIL import Image, UnidentifiedImageError
 
+from prediction_guidance import (
+    EvaluationSummary,
+    analyze_prediction,
+    get_class_info,
+    load_evaluation_metrics,
+)
+
 
 PROJECT_DIR = Path(__file__).resolve().parent
-MODEL_PATH = PROJECT_DIR / "artifacts" / "model_sampah_efficientnetb0.keras"
-CLASS_NAMES_PATH = PROJECT_DIR / "artifacts" / "class_names.json"
+ARTIFACTS_DIR = PROJECT_DIR / "artifacts"
+MODEL_PATH = ARTIFACTS_DIR / "model_sampah_efficientnetb0.keras"
+CLASS_NAMES_PATH = ARTIFACTS_DIR / "class_names.json"
+EVALUATION_METRICS_PATH = ARTIFACTS_DIR / "evaluation_metrics.json"
 IMG_SIZE = (224, 224)
-
-CLASS_INFO = {
-    "battery": {
-        "label": "Baterai",
-        "description": "Baterai bekas perlu dipisahkan dari sampah rumah tangga biasa.",
-        "tip": "Simpan terpisah dan serahkan ke titik pengumpulan baterai atau limbah elektronik di daerahmu.",
-    },
-    "biological": {
-        "label": "Sampah organik",
-        "description": "Sisa bahan organik dapat dipilah terpisah dari kemasan dan material daur ulang.",
-        "tip": "Kosongkan dari plastik atau benda nonorganik. Komposkan jika fasilitas dan kondisinya memungkinkan.",
-    },
-    "cardboard": {
-        "label": "Kardus",
-        "description": "Kardus umumnya lebih mudah didaur ulang saat bersih dan tidak basah.",
-        "tip": "Lipat agar ringkas, jaga tetap kering, dan pisahkan dari sisa makanan atau minyak.",
-    },
-    "metal": {
-        "label": "Logam",
-        "description": "Benda berbahan logam dapat dipilah untuk dibawa ke fasilitas daur ulang yang menerima jenisnya.",
-        "tip": "Kosongkan dan bersihkan wadah bila aman dilakukan. Ikuti panduan pemilahan setempat.",
-    },
-    "paper": {
-        "label": "Kertas",
-        "description": "Kertas bersih dan kering biasanya lebih mudah diproses untuk didaur ulang.",
-        "tip": "Pisahkan dari kertas berminyak atau basah, lalu jaga tetap kering.",
-    },
-    "plastic": {
-        "label": "Plastik",
-        "description": "Jenis plastik yang berbeda dapat memiliki aturan penerimaan daur ulang yang berbeda.",
-        "tip": "Kosongkan dan bilas bila memungkinkan, lalu periksa tanda bahan serta panduan fasilitas setempat.",
-    },
-}
 
 st.set_page_config(
     page_title="PilahAI · Klasifikasi Sampah",
-    page_icon="♻️",
+    page_icon=":material/recycling:",
     layout="wide",
 )
-
-st.markdown(
-    """
-    <style>
-      @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap');
-      :root { --ink: #172b26; --muted: #64746d; --green: #16835d; --mint: #e8f5ee; }
-      [data-testid="stAppViewContainer"] { background: #f5f8f6; }
-      [data-testid="stHeader"] { background: rgba(245,248,246,.92); }
-      .block-container { max-width: 1160px; padding-top: 1.8rem; padding-bottom: 4rem; }
-      html, body, [class*="css"] { font-family: 'DM Sans', sans-serif; }
-      .brand-row { display:flex; align-items:center; gap:.7rem; color:var(--ink); font-weight:700; letter-spacing:-.02em; }
-      .brand-icon { display:grid; place-items:center; width:2.35rem; height:2.35rem; border-radius:.8rem; background:#dff2e7; font-size:1.25rem; }
-      .brand-name { font-family:'Manrope',sans-serif; font-size:1.05rem; }
-      .brand-tag { margin-left:auto; padding:.38rem .72rem; border:1px solid #dfe9e3; border-radius:999px; background:#fff; color:#567267; font-size:.75rem; font-weight:600; }
-      .hero { padding:2.8rem 0 1.8rem; }
-      .eyebrow { color:var(--green); font-size:.75rem; font-weight:700; letter-spacing:.13em; text-transform:uppercase; }
-      .hero-title { margin:.55rem 0 .65rem; color:var(--ink); font-family:'Manrope',sans-serif; font-size:clamp(2rem,4vw,3.35rem); font-weight:800; letter-spacing:-.055em; line-height:1.08; }
-      .hero-title span { color:var(--green); }
-      .hero-copy { max-width:650px; color:var(--muted); font-size:1.03rem; line-height:1.7; }
-      .section-label { margin:0 0 .5rem; color:#789087; font-size:.72rem; font-weight:700; letter-spacing:.12em; text-transform:uppercase; }
-      .upload-note { margin:.45rem 0 0; color:#74837d; font-size:.83rem; }
-      [data-testid="stFileUploaderDropzone"] { border:1px dashed #a9c5b6; border-radius:1rem; background:#fff; }
-      [data-testid="stFileUploaderDropzone"]:hover { border-color:var(--green); background:#fbfefc; }
-      .result-card { padding:1.25rem 1.35rem; border:1px solid #e3ebe6; border-radius:1.15rem; background:#fff; box-shadow:0 8px 26px rgba(24,62,43,.045); }
-      .result-kicker { color:#718279; font-size:.72rem; font-weight:700; letter-spacing:.12em; text-transform:uppercase; }
-      .result-name { margin:.38rem 0 .4rem; color:var(--ink); font-family:'Manrope',sans-serif; font-size:1.9rem; font-weight:800; letter-spacing:-.04em; }
-      .result-description { margin:0; color:var(--muted); font-size:.94rem; line-height:1.6; }
-      .tip-card { padding:1rem 1.1rem; border:1px solid #d8ecdf; border-radius:1rem; background:#eff8f2; color:#315344; line-height:1.6; }
-      .tip-title { margin-bottom:.25rem; color:#16835d; font-size:.72rem; font-weight:700; letter-spacing:.1em; text-transform:uppercase; }
-      .subtle-card { padding:1rem 1.1rem; border:1px solid #e3ebe6; border-radius:1rem; background:#fff; color:#596a62; font-size:.9rem; line-height:1.65; }
-      div[data-testid="stMetric"] { padding:.85rem 1rem; border:1px solid #e3ebe6; border-radius:.9rem; background:#fff; }
-      div[data-testid="stMetricLabel"] { color:#718279; }
-      hr { border-color:#e4ece7; }
-      @media (max-width: 700px) {
-        .hero { padding-top:2rem; }
-        .brand-tag { display:none; }
-      }
-    </style>
-    <div class="brand-row">
-      <div class="brand-icon">♻️</div>
-      <div class="brand-name">PilahAI</div>
-      <div class="brand-tag">KLASIFIKASI CITRA · EFFICIENTNET-B0</div>
-    </div>
-    <section class="hero">
-      <div class="eyebrow">Pilah lebih bijak</div>
-      <div class="hero-title">Kenali jenis sampah<span>.</span></div>
-      <div class="hero-copy">
-        Unggah satu foto dan lihat kelas yang paling sesuai menurut model.
-        Gunakan hasilnya sebagai panduan awal sebelum memilah.
-      </div>
-    </section>
-    """,
-    unsafe_allow_html=True,
-)
-
-if not MODEL_PATH.is_file() or not CLASS_NAMES_PATH.is_file():
-    st.error(
-        "File model belum ditemukan. Salin `model_sampah_efficientnetb0.keras` "
-        "dan `class_names.json` dari Google Drive ke folder lokal "
-        f"`{PROJECT_DIR / 'artifacts'}`."
-    )
-    st.stop()
-
-with CLASS_NAMES_PATH.open(encoding="utf-8") as file:
-    class_names = json.load(file)
-
-if not isinstance(class_names, list) or not all(isinstance(name, str) for name in class_names):
-    raise ValueError(f"Format daftar kelas tidak valid: {CLASS_NAMES_PATH}")
 
 
 @st.cache_resource
@@ -126,137 +34,453 @@ def load_model() -> tf.keras.Model:
     return tf.keras.models.load_model(MODEL_PATH)
 
 
+@st.cache_data
+def load_class_names() -> list[str]:
+    with CLASS_NAMES_PATH.open(encoding="utf-8") as file:
+        names = json.load(file)
+    if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+        raise ValueError(f"Format daftar kelas tidak valid: {CLASS_NAMES_PATH}")
+    return names
+
+
+@st.cache_data
+def get_evaluation_summary() -> EvaluationSummary | None:
+    return load_evaluation_metrics(EVALUATION_METRICS_PATH)
+
+
+def build_per_class_evaluation_df(
+    class_names: list[str],
+    evaluation: EvaluationSummary,
+) -> pd.DataFrame:
+    rows: list[dict[str, object]] = []
+    for class_key in class_names:
+        metrics = evaluation.per_class.get(class_key)
+        if metrics is None:
+            continue
+        info = get_class_info(class_key)
+        rows.append(
+            {
+                "Kategori": info.label,
+                "Presisi": metrics.precision,
+                "Recall": metrics.recall,
+                "F1-score": metrics.f1_score,
+                "Benar / Uji": f"{metrics.correct} / {metrics.support}",
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def render_evaluation_details(
+    class_names: list[str],
+    evaluation: EvaluationSummary,
+    *,
+    key: str,
+) -> None:
+    expander = st.expander(
+        f"Rincian akurasi evaluasi model ({evaluation.test_samples} foto uji)",
+        icon=":material/fact_check:",
+        on_change="rerun",
+        key=key,
+    )
+    if expander.open:
+        with expander:
+            st.markdown(
+                f"Model **{evaluation.model_name}** dievaluasi pada **{evaluation.test_samples} foto uji** "
+                f"yang dipisahkan sejak awal (rasio train/val/test `{evaluation.split_ratio}`, "
+                f"total **{evaluation.total_images:,} citra**, `seed={evaluation.seed}`)."
+            )
+            eval_df = build_per_class_evaluation_df(class_names, evaluation)
+            st.dataframe(
+                eval_df,
+                hide_index=True,
+                column_config={
+                    "Kategori": st.column_config.TextColumn("Kategori sampah"),
+                    "Presisi": st.column_config.ProgressColumn(
+                        "Presisi",
+                        min_value=0.0,
+                        max_value=1.0,
+                        format="percent",
+                        help="Persentase prediksi benar saat model memilih kelas tersebut.",
+                    ),
+                    "Recall": st.column_config.ProgressColumn(
+                        "Recall",
+                        min_value=0.0,
+                        max_value=1.0,
+                        format="percent",
+                        help="Persentase gambar asli kelas tersebut yang berhasil dikenali model.",
+                    ),
+                    "F1-score": st.column_config.NumberColumn(
+                        "F1-score",
+                        format="percent",
+                        help="Rata-rata harmonis antara presisi dan recall.",
+                    ),
+                    "Benar / Uji": st.column_config.TextColumn("Benar / total uji"),
+                },
+                alt=(
+                    f"Performa evaluasi per kelas pada {evaluation.test_samples} foto uji "
+                    f"dengan akurasi keseluruhan {evaluation.test_accuracy:.1%}"
+                ),
+            )
+            st.caption(
+                f"Akurasi uji keseluruhan: {evaluation.test_accuracy:.1%} "
+                f"({evaluation.correct_predictions}/{evaluation.test_samples} benar) · "
+                f"Macro F1: {evaluation.macro_f1:.1%} · Test loss: {evaluation.test_loss:.4f}"
+            )
+
+
+if not MODEL_PATH.is_file() or not CLASS_NAMES_PATH.is_file():
+    st.error(
+        "File model belum ditemukan. Salin `model_sampah_efficientnetb0.keras` "
+        "dan `class_names.json` dari Google Drive ke folder lokal "
+        f"`{ARTIFACTS_DIR}`.",
+        title="Model belum tersedia",
+        icon=":material/error:",
+    )
+    st.stop()
+
+class_names = load_class_names()
+evaluation_metrics = get_evaluation_summary()
+
+# Header & brand badges
+with st.container(horizontal=True, vertical_alignment="center"):
+    st.badge("PilahAI", icon=":material/recycling:", color="green")
+    st.badge(
+        f"EfficientNet-B0 · {len(class_names)} kelas",
+        icon=":material/neurology:",
+        color="gray",
+    )
+    if evaluation_metrics is not None:
+        st.badge(
+            f"Akurasi uji {evaluation_metrics.test_accuracy:.1%}",
+            icon=":material/verified:",
+            color="green",
+        )
+
+st.title("Kenali jenis sampah dengan PilahAI", anchor=False)
+st.markdown(
+    "Unggah satu foto sampah untuk mengetahui **kategori terpilih**, "
+    "**persentase keyakinan model**, **kesimpulan keandalan hasil**, serta "
+    "rekomendasi pemilahannya."
+)
+
 model = load_model()
-st.markdown('<div class="section-label">Mulai analisis</div>', unsafe_allow_html=True)
+
+st.subheader("Mulai analisis foto", icon=":material/photo_camera:", anchor=False)
 uploaded_file = st.file_uploader(
     "Unggah foto sampah",
     type=["jpg", "jpeg", "png", "webp"],
-    help="Gunakan foto yang jelas, objek terlihat utuh, dan pencahayaan cukup.",
+    key="waste_image_uploader",
+    help="Gunakan foto satu objek sampah yang terlihat utuh dengan pencahayaan cukup.",
 )
-st.markdown(
-    '<div class="upload-note">Format JPG, JPEG, PNG, atau WEBP · Satu gambar per analisis</div>',
-    unsafe_allow_html=True,
+st.caption(
+    "Format JPG, JPEG, PNG, atau WEBP · Satu gambar per analisis · "
+    "Foto diubah ukurannya otomatis ke 224 × 224 piksel sebelum diprediksi."
 )
 
 if uploaded_file is None:
-    st.markdown("---")
-    st.markdown(
-        """
-        <div class="subtle-card">
-          <strong>Enam kelas yang dikenali</strong><br>
-          Baterai · Sampah organik · Kardus · Logam · Kertas · Plastik
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-    with st.expander("Tentang hasil dan batasan model"):
-        st.write(
-            "Model EfficientNet-B0 ini dilatih untuk enam kelas di atas. "
-            "Benda di luar kelas tersebut tetap dapat diprediksi sebagai salah satu kelas yang tersedia."
+    if evaluation_metrics is not None:
+        st.subheader("Keandalan model pada data uji", icon=":material/verified:", anchor=False)
+        acc_col, f1_col, scope_col = st.columns(3)
+        acc_col.metric(
+            "Akurasi uji model",
+            f"{evaluation_metrics.test_accuracy:.1%}",
+            delta=f"{evaluation_metrics.correct_predictions}/{evaluation_metrics.test_samples} foto uji benar",
+            delta_color="green",
+            delta_arrow="off",
+            icon=":material/verified:",
+            border=True,
+            height="stretch",
+            help="Persentase prediksi benar pada data uji terpisah yang tidak pernah dipakai saat pelatihan.",
         )
-        st.write(
-            "Skor yang ditampilkan berasal dari keluaran model, bukan probabilitas yang dijamin terkalibrasi "
-            "dan bukan jaminan bahwa prediksi benar. Periksa kondisi benda dan aturan pemilahan di daerahmu."
+        f1_col.metric(
+            "Macro F1-score",
+            f"{evaluation_metrics.macro_f1:.1%}",
+            delta=f"Presisi {evaluation_metrics.macro_precision:.1%} · Recall {evaluation_metrics.macro_recall:.1%}",
+            delta_color="off",
+            delta_arrow="off",
+            icon=":material/analytics:",
+            border=True,
+            height="stretch",
+            help="Rata-rata keseimbangan presisi dan recall pada seluruh 6 kategori sampah.",
+        )
+        scope_col.metric(
+            "Cakupan klasifikasi",
+            f"{len(class_names)} kategori",
+            delta=f"Total dataset {evaluation_metrics.total_images:,} citra",
+            delta_color="off",
+            delta_arrow="off",
+            icon=":material/category:",
+            border=True,
+            height="stretch",
+            help="Model dilatih dengan pembagian data stratified 70% latih, 15% validasi, dan 15% uji.",
+        )
+
+    with st.container(border=True):
+        st.markdown("**Enam kategori sampah yang dikenali**")
+        with st.container(horizontal=True):
+            for name in class_names:
+                info = get_class_info(name)
+                st.badge(info.label, icon=info.icon, color="gray")
+
+    if evaluation_metrics is not None:
+        render_evaluation_details(
+            class_names,
+            evaluation_metrics,
+            key="landing_evaluation_details",
+        )
+
+    with st.expander("Tentang cara kerja dan batasan model", icon=":material/info:"):
+        st.markdown(
+            "Model **EfficientNet-B0** ini dilatih menggunakan *transfer learning* untuk mengenali "
+            "enam kategori sampah di atas. Setelah foto diunggah, aplikasi menampilkan "
+            "**persentase kelas terpilih**, **selisih terhadap kelas kedua**, **akurasi uji model**, "
+            "serta **kesimpulan tingkat keyakinan** agar kamu tahu seberapa kuat hasil prediksi tersebut."
+        )
+        st.markdown(
+            "Jika benda di foto berada di luar enam kategori tersebut, terlalu gelap, atau memuat banyak "
+            "benda sekaligus, model tetap akan memilih salah satu kelas—perhatikan indikator "
+            "**tingkat keyakinan** dan pastikan kondisi objek sebelum memilah."
         )
 else:
     try:
         with Image.open(uploaded_file) as source:
             image = source.convert("RGB")
     except (UnidentifiedImageError, OSError):
-        st.error("File tidak dapat dibaca sebagai gambar. Coba unggah JPG, PNG, atau WEBP yang valid.")
+        st.error(
+            "File tidak dapat dibaca sebagai gambar. Coba unggah file JPG, JPEG, PNG, atau WEBP yang valid.",
+            title="Gambar tidak valid",
+            icon=":material/error:",
+        )
         st.stop()
 
     resized = image.resize(IMG_SIZE, Image.Resampling.BILINEAR)
     image_array = tf.keras.utils.img_to_array(resized, dtype="float32")
-    probabilities = model.predict(np.expand_dims(image_array, axis=0), verbose=0)[0]
+    raw_probabilities = model.predict(np.expand_dims(image_array, axis=0), verbose=0)[0]
+    probabilities = [float(p) for p in raw_probabilities]
 
-    if len(class_names) != len(probabilities):
-        raise ValueError("Jumlah kelas di class_names.json tidak sesuai dengan keluaran model.")
+    analysis = analyze_prediction(class_names, probabilities, evaluation_metrics)
+    assessment = analysis.assessment
+    top_info = analysis.top_info
 
-    ranked = sorted(
-        zip(class_names, probabilities),
-        key=lambda item: float(item[1]),
-        reverse=True,
-    )
-    top_class, top_probability = ranked[0]
-    second_probability = float(ranked[1][1]) if len(ranked) > 1 else 0.0
-    margin = float(top_probability) - second_probability
-    info = CLASS_INFO.get(
-        top_class,
-        {
-            "label": top_class,
-            "description": "Model menempatkan gambar ini pada kelas tersebut.",
-            "tip": "Periksa kembali bahan benda dan panduan pemilahan setempat.",
-        },
-    )
-    label = html.escape(info["label"])
-    description = html.escape(info["description"])
-    tip = html.escape(info["tip"])
+    preview_col, result_col = st.columns([0.85, 1.15], gap="large")
 
-    st.markdown("---")
-    preview_col, analysis_col = st.columns([0.92, 1.08], gap="large")
     with preview_col:
-        st.markdown('<div class="section-label">Foto yang dianalisis</div>', unsafe_allow_html=True)
-        st.image(image, width="stretch")
-        st.caption(f"Ukuran asli: {image.width} × {image.height} px")
+        with st.container(border=True):
+            st.markdown("**Foto yang dianalisis**")
+            st.image(
+                image,
+                width="stretch",
+                alt=(
+                    f"Foto sampah yang diunggah pengguna, diprediksi sebagai "
+                    f"{top_info.label} dengan keyakinan {analysis.top_probability:.1%}"
+                ),
+            )
+            st.caption(
+                f"Resolusi asli: {image.width} × {image.height} px · "
+                f"Input model: {IMG_SIZE[0]} × {IMG_SIZE[1]} px"
+            )
 
-    with analysis_col:
-        st.markdown('<div class="section-label">Hasil analisis</div>', unsafe_allow_html=True)
+    with result_col:
+        with st.container(border=True):
+            with st.container(horizontal=True, vertical_alignment="center"):
+                st.badge(
+                    assessment.badge_label,
+                    icon=assessment.badge_icon,
+                    color=assessment.badge_color,
+                )
+                st.badge(
+                    f"Kelas terpilih · {analysis.top_probability:.1%}",
+                    icon=top_info.icon,
+                    color="primary",
+                )
+
+            st.subheader(
+                f"{top_info.label} — {analysis.top_probability:.1%}",
+                icon=top_info.icon,
+                anchor=False,
+            )
+            st.markdown(top_info.description)
+            st.progress(
+                float(np.clip(analysis.top_probability, 0.0, 1.0)),
+                text=(
+                    f"Persentase keyakinan kelas terpilih (**{top_info.label}**): "
+                    f"**{analysis.top_probability:.1%}**"
+                ),
+            )
+
+        if assessment.alert_kind == "success":
+            st.success(
+                assessment.statement,
+                title=assessment.headline,
+                icon=assessment.badge_icon,
+            )
+        elif assessment.alert_kind == "info":
+            st.info(
+                assessment.statement,
+                title=assessment.headline,
+                icon=assessment.badge_icon,
+            )
+        else:
+            st.warning(
+                assessment.statement,
+                title=assessment.headline,
+                icon=assessment.badge_icon,
+            )
+
+        kpi_cols = st.columns(3 if evaluation_metrics is not None else 2)
+        kpi_cols[0].metric(
+            "Persentase kelas terpilih",
+            f"{analysis.top_probability:.1%}",
+            delta=assessment.short_verdict,
+            delta_color=assessment.badge_color,
+            delta_arrow="off",
+            icon=":material/percent:",
+            border=True,
+            height="stretch",
+            help="Probabilitas softmax model untuk kategori sampah yang terpilih pada foto ini.",
+        )
+
+        second_caption = (
+            f"vs {analysis.second_label} ({analysis.second_probability:.1%})"
+            if analysis.second_label is not None
+            else "Tidak ada kelas pembanding"
+        )
+        kpi_cols[1].metric(
+            "Unggul dari kelas #2",
+            f"+{analysis.margin:.1%}",
+            delta=second_caption,
+            delta_color="off",
+            delta_arrow="off",
+            icon=":material/compare_arrows:",
+            border=True,
+            height="stretch",
+            help="Selisih persentase antara kelas terpilih dan kandidat kedua. Semakin besar, semakin tegas prediksi model.",
+        )
+
+        if evaluation_metrics is not None:
+            class_delta = (
+                f"Presisi {top_info.label}: {analysis.selected_class_metrics.precision:.1%}"
+                if analysis.selected_class_metrics is not None
+                else f"Macro F1: {evaluation_metrics.macro_f1:.1%}"
+            )
+            kpi_cols[2].metric(
+                "Akurasi uji model",
+                f"{evaluation_metrics.test_accuracy:.1%}",
+                delta=class_delta,
+                delta_color="off",
+                delta_arrow="off",
+                icon=":material/verified:",
+                border=True,
+                height="stretch",
+                help=(
+                    f"Akurasi model pada {evaluation_metrics.test_samples} foto uji "
+                    f"({evaluation_metrics.correct_predictions} benar). "
+                    "Presisi menunjukkan ketepatan saat model memilih kategori ini."
+                ),
+            )
+
+        with st.container(border=True):
+            st.markdown(":material/eco: **Saran pemilahan**")
+            st.markdown(top_info.tip)
+
+    st.subheader(
+        "Distribusi persentase seluruh kelas",
+        icon=":material/bar_chart:",
+        anchor=False,
+    )
+    st.caption(
+        "Perbandingan probabilitas prediksi model pada keenam kategori sampah "
+        "(diurutkan dari persentase tertinggi, total 100%)."
+    )
+
+    ranked_df = pd.DataFrame(analysis.ranked_rows)
+    chart_df = ranked_df[["Kategori", "Persentase"]].copy()
+
+    chart_col, table_col = st.columns([1.2, 1.0], gap="large")
+    with chart_col:
+        with st.container(border=True, height="stretch"):
+            st.markdown("**Grafik persentase per kategori**")
+            st.echarts_chart(
+                {
+                    "dataset": {"source": chart_df},
+                    "tooltip": {
+                        "trigger": "axis",
+                        "axisPointer": {"type": "shadow"},
+                        "valueFormatter": "percent",
+                    },
+                    "grid": {"left": 12, "right": 56, "top": 12, "bottom": 12, "containLabel": True},
+                    "xAxis": {
+                        "type": "value",
+                        "min": 0,
+                        "max": 1,
+                        "axisLabel": {"formatter": "percent"},
+                    },
+                    "yAxis": {
+                        "type": "category",
+                        "inverse": True,
+                    },
+                    "series": [
+                        {
+                            "type": "bar",
+                            "name": "Persentase prediksi",
+                            "encode": {"x": "Persentase", "y": "Kategori"},
+                            "label": {
+                                "show": True,
+                                "position": "right",
+                                "formatter": "percent",
+                            },
+                        }
+                    ],
+                },
+                height=250,
+                alt=(
+                    f"Persentase prediksi 6 kelas sampah, tertinggi "
+                    f"{top_info.label} sebesar {analysis.top_probability:.1%}"
+                ),
+            )
+
+    with table_col:
+        with st.container(border=True, height="stretch"):
+            st.markdown("**Rincian peringkat dan persentase**")
+            st.dataframe(
+                ranked_df[["Peringkat", "Kategori", "Persentase", "Status"]],
+                hide_index=True,
+                column_config={
+                    "Peringkat": st.column_config.NumberColumn("#", format="%d", width="small"),
+                    "Kategori": st.column_config.TextColumn("Kategori sampah"),
+                    "Persentase": st.column_config.ProgressColumn(
+                        "Persentase",
+                        min_value=0.0,
+                        max_value=1.0,
+                        format="percent",
+                    ),
+                    "Status": st.column_config.TextColumn("Status"),
+                },
+                alt=(
+                    f"Peringkat persentase 6 kelas sampah dengan "
+                    f"{top_info.label} ({analysis.top_probability:.1%}) sebagai kelas terpilih"
+                ),
+            )
+
+    if evaluation_metrics is not None:
+        render_evaluation_details(
+            class_names,
+            evaluation_metrics,
+            key="result_evaluation_details",
+        )
+
+    with st.expander(
+        "Bagaimana membaca persentase keyakinan dan akurasi model?",
+        icon=":material/help:",
+    ):
         st.markdown(
-            f"""
-            <div class="result-card">
-              <div class="result-kicker">Kandidat utama</div>
-              <div class="result-name">{label}</div>
-              <p class="result-description">{description}</p>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-        score_col, margin_col = st.columns(2)
-        score_col.metric(
-            "Skor model",
-            f"{float(top_probability):.1%}",
-            help="Nilai keluaran relatif model; bukan jaminan akurasi atau probabilitas terkalibrasi.",
-        )
-        margin_col.metric(
-            "Selisih dari kandidat #2",
-            f"{margin:.1%}",
-            help="Selisih kecil berarti dua kelas teratas memiliki skor yang berdekatan.",
-        )
-        st.progress(
-            float(np.clip(top_probability, 0.0, 1.0)),
-            text="Skor relatif kandidat utama",
-        )
-        st.markdown(
-            f"""
-            <div class="tip-card">
-              <div class="tip-title">Saran pemilahan umum</div>
-              {tip}
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-
-    st.markdown("#### Skor untuk semua kelas")
-    chart_data = {
-        "Skor model": {
-            CLASS_INFO.get(name, {"label": name})["label"]: float(score)
-            for name, score in ranked
-        }
-    }
-    st.bar_chart(chart_data, horizontal=True, height=250)
-
-    with st.expander("Bagaimana membaca hasil ini?"):
-        st.write(
-            f"Model memberi skor tertinggi kepada **{info['label']}**. "
-            f"Kandidat kedua memperoleh skor {second_probability:.1%}; selisih kedua skor adalah {margin:.1%}."
-        )
-        st.write(
-            "Skor softmax hanya menunjukkan pembagian keluaran model di antara enam kelas yang dikenal. "
-            "Skor bukan ukuran kepastian yang terkalibrasi. Jika benda tidak termasuk keenam kelas, "
-            "atau fotonya buram/gelap, hasil bisa keliru."
-        )
-        st.write(
-            "Untuk foto yang lebih informatif: tampilkan satu benda dengan jelas, gunakan cahaya cukup, "
-            "dan hindari latar yang ramai. Saran pemilahan di atas bersifat umum—ikuti aturan daerah setempat."
+            "- **Persentase kelas terpilih** menunjukkan besarnya probabilitas softmax model untuk "
+            f"foto yang baru kamu unggah (saat ini **{top_info.label}: {analysis.top_probability:.1%}**).\n"
+            "- **Akurasi uji model** menunjukkan performa model secara keseluruhan saat diuji pada "
+            "foto-foto terpisah yang belum pernah dilihat saat pelatihan.\n"
+            "- **Kriteria tingkat keyakinan:**\n"
+            "  - **Keyakinan tinggi:** persentase kelas terpilih ≥ 80% dan unggul ≥ 20% dari kelas #2.\n"
+            "  - **Keyakinan sedang:** persentase kelas terpilih ≥ 55% dan unggul ≥ 15% dari kelas #2.\n"
+            "  - **Keyakinan rendah:** di bawah ambang tersebut—disarankan memotret ulang satu objek "
+            "dengan pencahayaan lebih jelas."
         )

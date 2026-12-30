@@ -1,0 +1,111 @@
+{
+  "model_name": "EfficientNet-B0",
+  "dataset_name": "Garbage Classification (6 kelas terpilih)",
+  "split_ratio": "70:15:15",
+  "seed": 42,
+  "total_images": 5505,
+  "train_samples": 3851,
+  "val_samples": 822,
+  "test_samples": 832,
+  "correct_predictions": 800,
+  "test_accuracy": 0.9615,
+  "test_loss": 0.1019,
+  "macro_precision": 0.9616,
+  "macro_recall": 0.9607,
+  "macro_f1": 0.9611,
+  "weighted_f1": 0.9615,
+  "per_class": {
+    "battery": {
+      "precision": 0.9724,
+      "recall": 0.986,
+      "f1_score": 0.9792,
+      "support": 143,
+      "correct": 141
+    },
+    "biological": {
+      "precision": 0.9803,
+      "recall": 1.0,
+      "f1_score": 0.99,
+      "support": 149,
+      "correct": 149
+    },
+    "cardboard": {
+      "precision": 0.9846,
+      "recall": 0.9481,
+      "f1_score": 0.966,
+      "support": 135,
+      "correct": 128
+    },
+    "metal": {
+      "precision": 0.9565,
+      "recall": 0.9483,
+      "f1_score": 0.9524,
+      "support": 116,
+      "correct": 110
+    },
+    "paper": {
+      "precision": 0.9371,
+      "recall": 0.943,
+      "f1_score": 0.9401,
+      "support": 158,
+      "correct": 149
+    },
+    "plastic": {
+      "precision": 0.9389,
+      "recall": 0.9389,
+      "f1_score": 0.9389,
+      "support": 131,
+      "correct": 123
+    }
+  },
+  "confusion_matrix": [
+    [
+      141,
+      0,
+      0,
+      1,
+      0,
+      1
+    ],
+    [
+      0,
+      149,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      128,
+      0,
+      5,
+      2
+    ],
+    [
+      0,
+      0,
+      0,
+      110,
+      2,
+      4
+    ],
+    [
+      3,
+      2,
+      1,
+      2,
+      149,
+      1
+    ],
+    [
+      1,
+      1,
+      1,
+      2,
+      3,
+      123
+    ]
+  ]
+}
