@@ -1,9 +1,9 @@
 # Use Python 3.12 for TensorFlow on native Windows.
 tensorflow>=2.16,<3
-numpy
+numpy>=2.0.2,<2.6
 pandas
 matplotlib
 scikit-learn
 ipykernel
 nbconvert
-streamlit
+streamlit>=1.68.0
